@@ -148,7 +148,7 @@ function draw() {
       camY += (ty - camY) * 0.04;
 
       const angleDiff = ((-camRot % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
-      camRot += angleDiff * 0.025;
+      camRot += angleDiff * 0.04;
 
       camScale *= 1.012;
       reanchor();

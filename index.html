@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Infinite Meet &amp; Greet Zoom</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #111; color: #eee; font-family: system-ui, sans-serif; overflow: hidden; touch-action: none; }
+  canvas { display: block; width: 100vw; height: 100dvh; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  #hud {
+    position: fixed; max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+    max-width: 94vw; gap: 8px;
+    background: rgba(20,20,20,0.82); backdrop-filter: blur(8px);
+    padding: 8px 12px; border-radius: 999px; display: flex; align-items: center; gap: 12px;
+    font-size: 13px; border: 1px solid rgba(255,255,255,0.12); user-select: none;
+  }
+  #hud input[type=range] { width: 110px; }
+  #hud button {
+    background: #2a2a2a; color: #fff; border: 1px solid #444; border-radius: 999px;
+    padding: 5px 11px; cursor: pointer; font-size: 12px;
+  }
+  #hud button:hover { background: #3c3c3c; }
+  #hint {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+    background: rgba(20,20,20,0.65); padding: 6px 12px; border-radius: 999px;
+    font-size: 12px; color: #bbb; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">Pinch: Zoom &bull; Drag: Pan &bull; Twist: Rotate
+<div id="hud">
+  <span id="lbl">1 / 29</span>
+  <input id="slider" type="range" min="0" max="28" step="1" value="0" />
+  <button id="playBtn">Auto-Zoom</button>
+  <button id="resetBtn">Reset</button>
+</div>
+<script>
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const slider = document.getElementById("slider");
+const lbl = document.getElementById("lbl");
+const playBtn = document.getElementById("playBtn");
+const resetBtn = document.getElementById("resetBtn");
+
+let photos = [], imgs = [], overlayImgs = {};
+let anchor = 0, camX = 0, camY = 0, camScale = 1, camRot = 0;
+let autoPlay = false;
+
+function resize() {
+  canvas.width = window.innerWidth * devicePixelRatio;
+  canvas.height = window.innerHeight * devicePixelRatio;
+}
+window.addEventListener("resize", resize);
+resize();
+
+function resetView(idx = 0) {
+  anchor = idx;
+  const p = photos[anchor];
+  camX = p.x1 + p.w / 2;
+  camY = p.y1 + p.h / 2;
+  camScale = Math.min(canvas.width / p.w, canvas.height / p.h) * 0.85;
+  camRot = 0;
+}
+
+function reanchor() {
+  while (anchor < photos.length - 1 && photos[anchor].next) {
+    const n = photos[anchor].next;
+    if (photos[anchor + 1].w * n.scale * camScale > canvas.width * 0.45) {
+      const dx = camX - n.dx, dy = camY - n.dy;
+      const ca = Math.cos(-n.drot), sa = Math.sin(-n.drot);
+      camX = (dx * ca - dy * sa) / n.scale;
+      camY = (dx * sa + dy * ca) / n.scale;
+      camScale *= n.scale;
+      camRot += n.drot;
+      anchor++;
+    } else break;
+  }
+  while (anchor > 0) {
+    const n = photos[anchor - 1].next;
+    if (photos[anchor].w * camScale < canvas.width * 0.35) {
+      const ca = Math.cos(n.drot), sa = Math.sin(n.drot);
+      const rx = (camX * ca - camY * sa) * n.scale;
+      const ry = (camX * sa + camY * ca) * n.scale;
+      camX = n.dx + rx;
+      camY = n.dy + ry;
+      camScale /= n.scale;
+      camRot -= n.drot;
+      anchor--;
+    } else break;
+  }
+}
+
+function drawPhotoWithOverlays(i) {
+  const p = photos[i];
+  if (imgs[i]?.complete) ctx.drawImage(imgs[i], p.x1, p.y1, p.w, p.h);
+  for (const ov of p.overlays || []) {
+    const im = overlayImgs[ov.src];
+    if (!im?.complete) continue;
+    ctx.save();
+    ctx.translate(ov.dx, ov.dy);
+    ctx.rotate(ov.drot);
+    ctx.scale(ov.scale, ov.scale);
+    ctx.drawImage(im, ov.x1, ov.y1, ov.w, ov.h);
+    ctx.restore();
+  }
+}
+
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#111";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!photos.length) return requestAnimationFrame(draw);
+
+  if (autoPlay) {
+    if (anchor < photos.length - 1) {
+      const n = photos[anchor].next;
+      const nxt = photos[anchor + 1];
+      const cx = nxt.x1 + nxt.w / 2, cy = nxt.y1 + nxt.h / 2;
+      const ca = Math.cos(n.drot), sa = Math.sin(n.drot);
+      const tx = n.dx + (cx * ca - cy * sa) * n.scale;
+      const ty = n.dy + (cx * sa + cy * ca) * n.scale;
+      camX += (tx - camX) * 0.04;
+      camY += (ty - camY) * 0.04;
+
+      // Smoothly rotate the camera upright (handles the 180° flip + any slight tilts)
+      const angleDiff = ((-camRot % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+      camRot += angleDiff * 0.025;
+
+      camScale *= 1.012;
+      reanchor();
+    } else {
+      autoPlay = false;
+      playBtn.textContent = "Auto-Zoom";
+    }
+  }
+
+  ctx.save();
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(camRot);
+  ctx.scale(camScale, camScale);
+  ctx.translate(-camX, -camY);
+
+  if (anchor > 0) {
+    const n = photos[anchor - 1].next;
+    ctx.save();
+    ctx.scale(1 / n.scale, 1 / n.scale);
+    ctx.rotate(-n.drot);
+    ctx.translate(-n.dx, -n.dy);
+    drawPhotoWithOverlays(anchor - 1);
+    ctx.restore();
+  }
+
+  for (let i = anchor; i <= Math.min(anchor + 2, photos.length - 1); i++) {
+    drawPhotoWithOverlays(i);
+    const n = photos[i].next;
+    if (n) {
+      ctx.translate(n.dx, n.dy);
+      ctx.rotate(n.drot);
+      ctx.scale(n.scale, n.scale);
+    }
+  }
+  ctx.restore();
+
+  lbl.textContent = `${anchor + 1} / ${photos.length}`;
+  if (document.activeElement !== slider) slider.value = anchor;
+  requestAnimationFrame(draw);
+}
+
+// Mouse, wheel, keyboard & multi-touch controls
+let ptrs = new Map(), dragging = false, rotating = false, lastX = 0, lastY = 0;
+let lastPinchDist = null, lastPinchAngle = null;
+
+function zoomAt(factor, sx, sy) {
+  const dx = (sx * devicePixelRatio - canvas.width / 2);
+  const dy = (sy * devicePixelRatio - canvas.height / 2);
+  const ca = Math.cos(-camRot), sa = Math.sin(-camRot);
+  const lx = (dx * ca - dy * sa) / camScale;
+  const ly = (dx * sa + dy * ca) / camScale;
+  camScale *= factor;
+  camX += lx * (1 - 1 / factor);
+  camY += ly * (1 - 1 / factor);
+  reanchor();
+}
+
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  autoPlay = false; playBtn.textContent = "Auto-Zoom";
+  zoomAt(Math.exp(-e.deltaY * 0.0018), e.clientX, e.clientY);
+}, { passive: false });
+
+canvas.addEventListener("pointerdown", e => {
+  autoPlay = false; playBtn.textContent = "Auto-Zoom";
+  canvas.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) {
+    dragging = e.button === 0 && !e.shiftKey;
+    rotating = e.button === 2 || e.shiftKey;
+    lastX = e.clientX; lastY = e.clientY;
+  } else {
+    dragging = rotating = false;
+    lastPinchDist = lastPinchAngle = null;
+  }
+});
+
+canvas.addEventListener("pointermove", e => {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()];
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (lastPinchDist) {
+      zoomAt(dist / lastPinchDist, mx, my);
+      camRot += angle - lastPinchAngle;
+    }
+    lastPinchDist = dist; lastPinchAngle = angle;
+    return;
+  }
+  const dx = (e.clientX - lastX) * devicePixelRatio;
+  const dy = (e.clientY - lastY) * devicePixelRatio;
+  lastX = e.clientX; lastY = e.clientY;
+  if (dragging) {
+    const ca = Math.cos(-camRot), sa = Math.sin(-camRot);
+    camX -= (dx * ca - dy * sa) / camScale;
+    camY -= (dx * sa + dy * ca) / camScale;
+  } else if (rotating) {
+    camRot += dx * 0.005;
+  }
+});
+
+const endPtr = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) lastPinchDist = null; if (!ptrs.size) dragging = rotating = false; };
+canvas.addEventListener("pointerup", endPtr);
+canvas.addEventListener("pointercancel", endPtr);
+
+window.addEventListener("keydown", e => {
+  if (e.key === "q" || e.key === "Q") camRot -= 0.08;
+  if (e.key === "e" || e.key === "E") camRot += 0.08;
+});
+
+slider.addEventListener("input", () => { autoPlay = false; playBtn.textContent = "Auto-Zoom"; resetView(parseInt(slider.value, 10)); });
+playBtn.addEventListener("click", () => { autoPlay = !autoPlay; playBtn.textContent = autoPlay ? "Pause" : "Auto-Zoom"; });
+resetBtn.addEventListener("click", () => { autoPlay = false; playBtn.textContent = "Auto-Zoom"; resetView(0); });
+
+fetch("photos.json").then(r => r.json()).then(data => {
+  photos = data;
+  slider.max = photos.length - 1;
+  function syncImages() {
+    for (let i = 0; i < photos.length; i++) {
+      const needed = i >= anchor - 2 && i <= anchor + 4;
+      if (needed && !imgs[i]) {
+        const im = new Image();
+        im.src = photos[i].src;
+        imgs[i] = im;
+      } else if (!needed && imgs[i]) {
+        imgs[i].src = "";
+        imgs[i] = null;
+      }
+    }
+  }
+  for (const p of photos) {
+    for (const ov of p.overlays || []) {
+      const im = new Image(); im.src = ov.src; overlayImgs[ov.src] = im;
+    }
+  }
+  resetView(0);
+  requestAnimationFrame(draw);
+});
+</script>
+</body>
+</html>

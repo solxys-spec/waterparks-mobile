@@ -10,28 +10,28 @@
   canvas { display: block; width: 100vw; height: 100dvh; cursor: grab; touch-action: none; }
   canvas:active { cursor: grabbing; }
   #hud {
-    position: fixed; max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
-    max-width: 94vw; gap: 8px;
+    position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+    max-width: 94vw;
     background: rgba(20,20,20,0.82); backdrop-filter: blur(8px);
-    padding: 8px 12px; border-radius: 999px; display: flex; align-items: center; gap: 12px;
+    padding: 8px 12px; border-radius: 999px; display: flex; align-items: center; gap: 8px;
     font-size: 13px; border: 1px solid rgba(255,255,255,0.12); user-select: none;
   }
-  #hud input[type=range] { width: 110px; }
+  #hud input[type=range] { width: 110px; accent-color: #fff; }
   #hud button {
     background: #2a2a2a; color: #fff; border: 1px solid #444; border-radius: 999px;
-    padding: 5px 11px; cursor: pointer; font-size: 12px;
+    padding: 5px 11px; cursor: pointer; font-size: 12px; white-space: nowrap;
   }
   #hud button:hover { background: #3c3c3c; }
   #hint {
     position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
     background: rgba(20,20,20,0.65); padding: 6px 12px; border-radius: 999px;
-    font-size: 12px; color: #bbb; pointer-events: none;
+    font-size: 12px; color: #bbb; pointer-events: none; text-align: center;
   }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hint">Pinch: Zoom &bull; Drag: Pan &bull; Twist: Rotate
+<div id="hint">Pinch: Zoom &bull; Drag: Pan &bull; Twist: Rotate</div>
 <div id="hud">
   <span id="lbl">1 / 29</span>
   <input id="slider" type="range" min="0" max="28" step="1" value="0" />
@@ -57,6 +57,20 @@ function resize() {
 window.addEventListener("resize", resize);
 resize();
 
+function syncImages() {
+  for (let i = 0; i < photos.length; i++) {
+    const needed = i >= anchor - 2 && i <= anchor + 4;
+    if (needed && !imgs[i]) {
+      const im = new Image();
+      im.src = photos[i].src;
+      imgs[i] = im;
+    } else if (!needed && imgs[i]) {
+      imgs[i].src = "";
+      imgs[i] = null;
+    }
+  }
+}
+
 function resetView(idx = 0) {
   anchor = idx;
   const p = photos[anchor];
@@ -64,9 +78,11 @@ function resetView(idx = 0) {
   camY = p.y1 + p.h / 2;
   camScale = Math.min(canvas.width / p.w, canvas.height / p.h) * 0.85;
   camRot = 0;
+  syncImages();
 }
 
 function reanchor() {
+  let changed = false;
   while (anchor < photos.length - 1 && photos[anchor].next) {
     const n = photos[anchor].next;
     if (photos[anchor + 1].w * n.scale * camScale > canvas.width * 0.45) {
@@ -77,6 +93,7 @@ function reanchor() {
       camScale *= n.scale;
       camRot += n.drot;
       anchor++;
+      changed = true;
     } else break;
   }
   while (anchor > 0) {
@@ -90,16 +107,20 @@ function reanchor() {
       camScale /= n.scale;
       camRot -= n.drot;
       anchor--;
+      changed = true;
     } else break;
   }
+  if (changed) syncImages();
 }
 
 function drawPhotoWithOverlays(i) {
   const p = photos[i];
-  if (imgs[i]?.complete) ctx.drawImage(imgs[i], p.x1, p.y1, p.w, p.h);
+  if (imgs[i]?.complete && imgs[i].naturalWidth > 0) {
+    ctx.drawImage(imgs[i], p.x1, p.y1, p.w, p.h);
+  }
   for (const ov of p.overlays || []) {
     const im = overlayImgs[ov.src];
-    if (!im?.complete) continue;
+    if (!im?.complete || im.naturalWidth === 0) continue;
     ctx.save();
     ctx.translate(ov.dx, ov.dy);
     ctx.rotate(ov.drot);
@@ -126,7 +147,6 @@ function draw() {
       camX += (tx - camX) * 0.04;
       camY += (ty - camY) * 0.04;
 
-      // Smoothly rotate the camera upright (handles the 180° flip + any slight tilts)
       const angleDiff = ((-camRot % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
       camRot += angleDiff * 0.025;
 
@@ -249,20 +269,8 @@ resetBtn.addEventListener("click", () => { autoPlay = false; playBtn.textContent
 
 fetch("photos.json").then(r => r.json()).then(data => {
   photos = data;
+  imgs = new Array(photos.length).fill(null);
   slider.max = photos.length - 1;
-  function syncImages() {
-    for (let i = 0; i < photos.length; i++) {
-      const needed = i >= anchor - 2 && i <= anchor + 4;
-      if (needed && !imgs[i]) {
-        const im = new Image();
-        im.src = photos[i].src;
-        imgs[i] = im;
-      } else if (!needed && imgs[i]) {
-        imgs[i].src = "";
-        imgs[i] = null;
-      }
-    }
-  }
   for (const p of photos) {
     for (const ov of p.overlays || []) {
       const im = new Image(); im.src = ov.src; overlayImgs[ov.src] = im;

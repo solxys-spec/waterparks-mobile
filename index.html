@@ -13,10 +13,12 @@
     position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
     max-width: 94vw;
     background: rgba(20,20,20,0.82); backdrop-filter: blur(8px);
-    padding: 8px 12px; border-radius: 999px; display: flex; align-items: center; gap: 8px;
+    padding: 8px 12px; border-radius: 24px; display: flex; flex-wrap: wrap;
+    align-items: center; justify-content: center; gap: 8px;
     font-size: 13px; border: 1px solid rgba(255,255,255,0.12); user-select: none;
   }
   #hud input[type=range] { width: 110px; accent-color: #fff; }
+  #hud #speedSlider { width: 65px; }
   #hud button {
     background: #2a2a2a; color: #fff; border: 1px solid #444; border-radius: 999px;
     padding: 5px 11px; cursor: pointer; font-size: 12px; white-space: nowrap;
@@ -36,6 +38,10 @@
   <span id="lbl">1 / 29</span>
   <input id="slider" type="range" min="0" max="28" step="1" value="0" />
   <button id="playBtn">Auto-Zoom</button>
+  <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:#ccc;">
+    <span id="speedLbl">1x</span>
+    <input id="speedSlider" type="range" min="0.25" max="3" step="0.25" value="1" />
+  </label>
   <button id="resetBtn">Reset</button>
 </div>
 <script>
@@ -45,6 +51,14 @@ const slider = document.getElementById("slider");
 const lbl = document.getElementById("lbl");
 const playBtn = document.getElementById("playBtn");
 const resetBtn = document.getElementById("resetBtn");
+const speedSlider = document.getElementById("speedSlider");
+const speedLbl = document.getElementById("speedLbl");
+let zoomSpeed = 1;
+
+speedSlider.addEventListener("input", () => {
+  zoomSpeed = parseFloat(speedSlider.value);
+  speedLbl.textContent = `${zoomSpeed}x`;
+});
 
 let photos = [], imgs = [], overlayImgs = {};
 let anchor = 0, camX = 0, camY = 0, camScale = 1, camRot = 0;
@@ -135,7 +149,6 @@ function draw() {
   ctx.fillStyle = "#111";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (!photos.length) return requestAnimationFrame(draw);
-
   if (autoPlay) {
     if (anchor < photos.length - 1) {
       const n = photos[anchor].next;
@@ -144,13 +157,17 @@ function draw() {
       const ca = Math.cos(n.drot), sa = Math.sin(n.drot);
       const tx = n.dx + (cx * ca - cy * sa) * n.scale;
       const ty = n.dy + (cx * sa + cy * ca) * n.scale;
-      camX += (tx - camX) * 0.04;
-      camY += (ty - camY) * 0.04;
+
+      const trackRate = Math.min(0.35, 0.04 * zoomSpeed);
+      const rotRate = Math.min(0.25, 0.025 * zoomSpeed);
+
+      camX += (tx - camX) * trackRate;
+      camY += (ty - camY) * trackRate;
 
       const angleDiff = ((-camRot % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
-      camRot += angleDiff * 0.04;
+      camRot += angleDiff * rotRate;
 
-      camScale *= 1.012;
+      camScale *= Math.pow(1.012, zoomSpeed);
       reanchor();
     } else {
       autoPlay = false;
